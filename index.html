@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Lector de Playdoit · leyendo…</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 16px; color: #111; background: #fafafa; }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  #estado { font-weight: 600; margin: 8px 0; }
+  .nota { color: #555; font-size: 13px; max-width: 760px; }
+  pre { white-space: pre-wrap; word-break: break-all; background: #fff; border: 1px solid #ddd; padding: 10px; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Lector de momios de Playdoit (solo lectura)</h1>
+<p class="nota">Lee los momios públicos del día de Playdoit (NBA y NFL) para el analista de Neo. No inicia sesión, no apuesta y no
+envía datos a ningún lado: el resultado solo se muestra en esta página. Uso: <code>#f=AAAA-MM-DD&amp;p=&lt;lista del día&gt;</code>.</p>
+<div id="estado">Leyendo…</div>
+<pre id="resultado"></pre>
+<script>
+// Mismo lector que conjunto/valor.py (_JS, 19-nov-2026) del repo privado «baller»; aquí corre solo en el navegador que abre la
+// página (13-dic-2026: Duet no puede ejecutar JavaScript, pero sí abrir y leer esta página).
+const VERSION = 'lector-1';
+const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 60000;
+const H = 'https://sb2frontend-altenar2.biahosted.com/api/widget/';
+const Q = 'culture=es-ES&timezoneOffset=360&integration=playdoit2&deviceType=1&numFormat=en-GB&countryCode=MX';
+
+function bytesDeB64url(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
+  const bin = atob(s), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+async function inflar(bytes) {
+  const st = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return await new Response(st).text();
+}
+function hoyCdmx() { return new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10); }
+
+async function leer(F, PEDIDO) {
+  const dia = s => new Date(Date.parse(s) - 6 * 3600e3).toISOString().slice(0, 10);
+  const nz = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, '')
+    .replace(/\b(jr|sr|ii|iii|iv)\b/g, '').trim().replace(/\s+/g, ' ');
+  const NB = {}; for (const [k, v] of Object.entries(PEDIDO)) { const [nm, mk] = k.split('|'); NB[nz(nm) + '|' + mk] = v; }
+  const HAY = Object.keys(NB).length > 0;
+  const PM = {NBA: [['pts', /^Puntos \(/], ['reb', /^Rebotes \(/], ['ast', /^Asistencias \(/], ['fg3m', /^3 Pts anotados \(/],
+                    ['tov', /^P[eé]rdidas \(/], ['stl', /^Robos \(/], ['blk', /^Bloqueos \(/]],
+              NFL: [['rec_yds', /^Yardas de recepci[oó]n del jugador/], ['rush_yds', /^Yardas por tierra del jugador/],
+                    ['pass_yds', /^Yardas de pase del jugador/], ['comp', /^Pases completados del jugador/], ['rec', /^Recepciones del jugador/],
+                    ['pass_td', /^Touchdowns de pase del jugador/], ['td_any', /^Anotador de touchdown en cualquier momento/]]};
+  const TM = {NBA: [], NFL: [['td_tot', /^Total de Touchdowns \(/], ['fg_tot', /^Total de goles de campo completados/]]};
+  const out = {fecha: F, leido: new Date().toISOString(), ev: [], n: [], o: [], errores: [], lector: VERSION};
+  const ni = {}; const visto = new Set();
+  const nid = s => (s in ni) ? ni[s] : (ni[s] = out.n.push(s) - 1);
+  const push = row => { const k = row.slice(0, 4).join('|') + '|' + row[5]; if (!visto.has(k)) { visto.add(k); out.o.push(row); } };
+  for (const [dep, sid, ch] of [['NBA', 67, NBA_CHAMP], ['NFL', 75, NFL_CHAMP]]) {
+    let r; try { r = await fetch(`${H}GetEvents?${Q}&eventCount=0&sportId=${sid}&champIds=${ch}`).then(x => x.json()); }
+    catch (e) { out.errores.push(dep + ': ' + e); continue; }
+    const ab = Object.fromEntries((r.competitors || []).map(c => [c.id, c.abbreviation]));
+    for (const e of (r.events || [])) {
+      if (dia(e.startDate) !== F) continue;
+      const ei = out.ev.push([dep, e.id, ab[e.competitorIds[0]], ab[e.competitorIds[1]], e.startDate, e.name]) - 1;
+      document.getElementById('estado').textContent = `Leyendo… ${dep} ${e.name}`;
+      let d; try { d = await fetch(`${H}GetEventDetails?${Q}&eventId=${e.id}`).then(x => x.json()); }
+      catch (err) { out.errores.push(e.name + ': ' + err); continue; }
+      const om = new Map((d.odds || []).map(o => [o.id, o])); const cab = Object.fromEntries((d.competitors || []).map(c => [c.id, c.abbreviation]));
+      for (const m of (d.markets || [])) {
+        const ods = m.desktopOddIds.flat().map(i => om.get(i)).filter(Boolean);
+        if (m.name === 'Ganador (incl. prórroga)') { for (const o of ods) if (cab[o.competitorId]) push([ei, 'ml', -1, 0, o.price, cab[o.competitorId]]); continue; }
+        for (const [k, re] of TM[dep]) if (re.test(m.name)) for (const o of ods)
+          if (/^M[aá]s de/i.test(o.name) && o.price >= MIN && o.price <= MAX) push([ei, k, -1, +o.sv, o.price, '']);
+      }
+      for (const c of (d.childMarkets || [])) {
+        const mk = PM[dep].find(([_, re]) => re.test(c.name)); if (!mk) continue;
+        const tope = dep === 'NBA' && HAY ? NB[nz(c.childName) + '|' + mk[0]] : 1e9;
+        if (tope === undefined) continue;
+        const team = ((c.shortName || '').match(/\((\w+)\)/) || [])[1] || '';
+        for (const i of c.desktopOddIds.flat()) {
+          const o = om.get(i); if (!o || /Menos|^No\b/i.test(o.name)) continue;
+          if (o.price < MIN || o.price > MAX || +o.sv + 0.5 > tope + 1) continue;
+          push([ei, mk[0], nid(c.childName), +o.sv, o.price, team]);
+        }
+      }
+    }
+  }
+  out.o = out.o.map(r => r.join(',')).join(';');
+  return out;
+}
+
+(async () => {
+  const est = document.getElementById('estado'), res = document.getElementById('resultado');
+  try {
+    const h = new URLSearchParams(location.hash.slice(1));
+    const F = h.get('f') || hoyCdmx();
+    const PEDIDO = h.get('p') ? JSON.parse(await inflar(bytesDeB64url(h.get('p')))) : {};
+    const out = await leer(F, PEDIDO);
+    const txt = JSON.stringify(out);
+    const nev = out.ev.reduce((a, e) => (a[e[0]] = (a[e[0]] || 0) + 1, a), {});
+    const nmo = out.o ? out.o.split(';').length : 0;
+    const resumen = `LISTO · ${F} · partidos ${JSON.stringify(nev)} · momios ${nmo} · ${txt.length} caracteres` +
+      (out.errores.length ? ` · errores ${out.errores.length}` : '');
+    if (txt.length <= PARTE) { res.textContent = txt; }
+    else {
+      const n = Math.ceil(txt.length / PARTE), partes = [];
+      for (let i = 0; i < n; i++) partes.push(`=== PARTE ${i + 1}/${n} ===\n` + txt.slice(i * PARTE, (i + 1) * PARTE));
+      res.textContent = partes.join('\n');
+    }
+    est.textContent = resumen; document.title = 'Lector de Playdoit · ' + resumen;
+  } catch (e) {
+    est.textContent = 'ERROR · ' + e; document.title = 'Lector de Playdoit · ERROR';
+  }
+})();
+</script>
+</body>
+</html>
