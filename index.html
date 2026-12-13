@@ -4,54 +4,70 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Lector de Playdoit · leyendo…</title>
+<title>Lector de Playdoit</title>
 <style>
-  body { font-family: -apple-system, system-ui, sans-serif; margin: 16px; color: #111; background: #fafafa; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 16px; color: #1d1d1f; line-height: 1.45; }
   h1 { font-size: 18px; margin: 0 0 6px; }
-  #estado { font-weight: 600; margin: 8px 0; }
-  .nota { color: #555; font-size: 13px; max-width: 760px; }
-  pre { white-space: pre-wrap; word-break: break-all; background: #fff; border: 1px solid #ddd; padding: 10px; font-size: 12px; }
+  p.nota { font-size: 13px; color: #555; margin: 0 0 10px; max-width: 760px; }
+  #estado { font-weight: 600; margin: 10px 0; }
+  #botones button { margin: 0 6px 6px 0; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  pre#resultado { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #f5f5f7; padding: 10px; border-radius: 6px; }
 </style>
 </head>
 <body>
-<h1>Lector de momios de Playdoit (solo lectura)</h1>
-<p class="nota">Lee los momios públicos del día de Playdoit (NBA y NFL) para el analista de Neo. No inicia sesión, no apuesta y no
-envía datos a ningún lado: el resultado solo se muestra en esta página. Uso: <code>#f=AAAA-MM-DD&amp;p=&lt;lista del día&gt;</code>.</p>
+<h1>Lector de Playdoit (solo lectura)</h1>
+<p class="nota">Lee los momios públicos de Playdoit (NBA y NFL) para el analista de Neo, en el navegador que abre esta página.
+No inicia sesión, no apuesta y no envía datos a ningún lado. Dirección: <code>#f=AAAA-MM-DD&amp;p=…&amp;q=…&amp;k=…</code>
+(la arma la sesión del analista). Cada parte trae su comprobación (crc) para saber si el texto llegó completo.</p>
 <div id="estado">Leyendo…</div>
+<div id="botones"></div>
 <pre id="resultado"></pre>
 <script>
-// Mismo lector que conjunto/valor.py (_JS, 19-nov-2026) del repo privado «baller»; aquí corre solo en el navegador que abre la
-// página (13-dic-2026: Duet no puede ejecutar JavaScript, pero sí abrir y leer esta página).
-const VERSION = 'lector-1';
-const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 60000;
+// Mismo lector que conjunto/valor.py (_JS, 19-nov-2026) del repo privado «baller». Aquí corre solo, en el navegador que abre la
+// página: Duet no puede ejecutar JavaScript, pero sí abrir y leer esta página (13-dic-2026).
+// lector-2 (13-dic-2026): comprobación crc32 por parte y del total, verificación de la dirección (k), lista NFL opcional (q),
+// partes de 15,000 caracteres, botones para copiar y vista de una sola parte (#...&parte=N).
+const VERSION = 'lector-2';
+const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 15000;
 const H = 'https://sb2frontend-altenar2.biahosted.com/api/widget/';
 const Q = 'culture=es-ES&timezoneOffset=360&integration=playdoit2&deviceType=1&numFormat=en-GB&countryCode=MX';
 
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(str) { const b = new TextEncoder().encode(str); let c = 0xFFFFFFFF;
+  for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xFF] ^ (c >>> 8);
+  return ((c ^ 0xFFFFFFFF) >>> 0).toString(16).padStart(8, '0'); }
 function bytesDeB64url(s) {
   s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
   const bin = atob(s), u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   return u;
 }
-async function inflar(bytes) {
-  const st = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+async function inflar(s) {
+  const st = new Blob([bytesDeB64url(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return await new Response(st).text();
 }
 function hoyCdmx() { return new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10); }
+const nz = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, '')
+  .replace(/\b(jr|sr|ii|iii|iv)\b/g, '').trim().replace(/\s+/g, ' ');
+// NBA: nombre completo; NFL: inicial + apellido (los nombres de Playdoit y de nflverse no siempre coinciden completos).
+const clave = (dep, nombre) => { const z = nz(nombre); if (dep !== 'NFL') return z; const w = z.split(' ');
+  return w.length > 1 ? w[0][0] + ' ' + w[w.length - 1] : z; };
 
-async function leer(F, PEDIDO) {
+async function leer(F, PED) {
   const dia = s => new Date(Date.parse(s) - 6 * 3600e3).toISOString().slice(0, 10);
-  const nz = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, '')
-    .replace(/\b(jr|sr|ii|iii|iv)\b/g, '').trim().replace(/\s+/g, ' ');
-  const NB = {}; for (const [k, v] of Object.entries(PEDIDO)) { const [nm, mk] = k.split('|'); NB[nz(nm) + '|' + mk] = v; }
-  const HAY = Object.keys(NB).length > 0;
+  const NB = {NBA: {}, NFL: {}};
+  for (const dep of ['NBA', 'NFL']) for (const [k, v] of Object.entries(PED[dep] || {})) {
+    const i = k.lastIndexOf('|'); NB[dep][clave(dep, k.slice(0, i)) + '|' + k.slice(i + 1)] = v; }
+  const HAY = {NBA: Object.keys(NB.NBA).length > 0, NFL: Object.keys(NB.NFL).length > 0};
   const PM = {NBA: [['pts', /^Puntos \(/], ['reb', /^Rebotes \(/], ['ast', /^Asistencias \(/], ['fg3m', /^3 Pts anotados \(/],
                     ['tov', /^P[eé]rdidas \(/], ['stl', /^Robos \(/], ['blk', /^Bloqueos \(/]],
               NFL: [['rec_yds', /^Yardas de recepci[oó]n del jugador/], ['rush_yds', /^Yardas por tierra del jugador/],
                     ['pass_yds', /^Yardas de pase del jugador/], ['comp', /^Pases completados del jugador/], ['rec', /^Recepciones del jugador/],
                     ['pass_td', /^Touchdowns de pase del jugador/], ['td_any', /^Anotador de touchdown en cualquier momento/]]};
   const TM = {NBA: [], NFL: [['td_tot', /^Total de Touchdowns \(/], ['fg_tot', /^Total de goles de campo completados/]]};
-  const out = {fecha: F, leido: new Date().toISOString(), ev: [], n: [], o: [], errores: [], lector: VERSION};
+  const out = {fecha: F, leido: new Date().toISOString(), ev: [], n: [], o: [], errores: [], lector: VERSION,
+               filtro: {NBA: Object.keys(NB.NBA).length, NFL: Object.keys(NB.NFL).length}};
   const ni = {}; const visto = new Set();
   const nid = s => (s in ni) ? ni[s] : (ni[s] = out.n.push(s) - 1);
   const push = row => { const k = row.slice(0, 4).join('|') + '|' + row[5]; if (!visto.has(k)) { visto.add(k); out.o.push(row); } };
@@ -74,7 +90,7 @@ async function leer(F, PEDIDO) {
       }
       for (const c of (d.childMarkets || [])) {
         const mk = PM[dep].find(([_, re]) => re.test(c.name)); if (!mk) continue;
-        const tope = dep === 'NBA' && HAY ? NB[nz(c.childName) + '|' + mk[0]] : 1e9;
+        const tope = HAY[dep] ? NB[dep][clave(dep, c.childName) + '|' + mk[0]] : 1e9;
         if (tope === undefined) continue;
         const team = ((c.shortName || '').match(/\((\w+)\)/) || [])[1] || '';
         for (const i of c.desktopOddIds.flat()) {
@@ -89,29 +105,52 @@ async function leer(F, PEDIDO) {
   return out;
 }
 
-(async () => {
-  const est = document.getElementById('estado'), res = document.getElementById('resultado');
+let MEMO = null;   // {clave, txt, partes, resumen}: la lectura ya hecha (cambiar solo «parte» no vuelve a leer)
+function pintar() {
+  const h = new URLSearchParams(location.hash.slice(1)), res = document.getElementById('resultado');
+  const bot = document.getElementById('botones'); bot.innerHTML = '';
+  if (!MEMO) return;
+  const pi = parseInt(h.get('parte') || '0', 10);
+  const sel = pi >= 1 && pi <= MEMO.partes.length ? [MEMO.partes[pi - 1]] : MEMO.partes;
+  res.textContent = sel.join('\n');
+  const boton = (txt, contenido) => { const b = document.createElement('button'); b.textContent = txt;
+    b.onclick = async () => { try { await navigator.clipboard.writeText(contenido); b.textContent = txt + ' ✓ copiado'; }
+      catch (e) { b.textContent = txt + ' (no se pudo copiar: selecciona el texto)'; } };
+    bot.appendChild(b); };
+  boton('Copiar todo', MEMO.partes.join('\n'));
+  if (MEMO.partes.length > 1) MEMO.partes.forEach((p, i) => boton(`Copiar parte ${i + 1}/${MEMO.partes.length}`, p));
+}
+function claveLectura() { const h = new URLSearchParams(location.hash.slice(1));
+  return ['f', 'p', 'q', 'k'].map(x => h.get(x) || '').join('&'); }
+
+async function principal() {
+  const est = document.getElementById('estado');
   try {
     const h = new URLSearchParams(location.hash.slice(1));
     const F = h.get('f') || hoyCdmx();
-    const PEDIDO = h.get('p') ? JSON.parse(await inflar(bytesDeB64url(h.get('p')))) : {};
-    const out = await leer(F, PEDIDO);
-    const txt = JSON.stringify(out);
+    const pTxt = h.get('p') ? await inflar(h.get('p')) : '', qTxt = h.get('q') ? await inflar(h.get('q')) : '';
+    if (h.get('k') && crc32(pTxt + '|' + qTxt) !== h.get('k').toLowerCase())
+      throw new Error('la dirección llegó incompleta o con errores (no coincide k): pide la dirección otra vez y cópiala completa');
+    const PED = {NBA: pTxt ? JSON.parse(pTxt) : {}, NFL: qTxt ? JSON.parse(qTxt) : {}};
+    const out = await leer(F, PED);
+    const txt = JSON.stringify(out), total = crc32(txt);
+    const n = Math.max(1, Math.ceil(txt.length / PARTE)), partes = [];
+    for (let i = 0; i < n; i++) { const t = txt.slice(i * PARTE, (i + 1) * PARTE);
+      partes.push(`=== PARTE ${i + 1}/${n} crc=${crc32(t)} total=${total} ===\n` + t); }
     const nev = out.ev.reduce((a, e) => (a[e[0]] = (a[e[0]] || 0) + 1, a), {});
     const nmo = out.o ? out.o.split(';').length : 0;
-    const resumen = `LISTO · ${F} · partidos ${JSON.stringify(nev)} · momios ${nmo} · ${txt.length} caracteres` +
+    const resumen = `LISTO · ${F} · partidos ${JSON.stringify(nev)} · momios ${nmo} · ${txt.length} caracteres · ` +
+      `${n} parte${n > 1 ? 's' : ''} · total=${total}` + (h.get('k') ? ' · dirección verificada' : '') +
       (out.errores.length ? ` · errores ${out.errores.length}` : '');
-    if (txt.length <= PARTE) { res.textContent = txt; }
-    else {
-      const n = Math.ceil(txt.length / PARTE), partes = [];
-      for (let i = 0; i < n; i++) partes.push(`=== PARTE ${i + 1}/${n} ===\n` + txt.slice(i * PARTE, (i + 1) * PARTE));
-      res.textContent = partes.join('\n');
-    }
+    MEMO = {clave: claveLectura(), txt, partes, resumen};
     est.textContent = resumen; document.title = 'Lector de Playdoit · ' + resumen;
+    pintar();
   } catch (e) {
-    est.textContent = 'ERROR · ' + e; document.title = 'Lector de Playdoit · ERROR';
+    est.textContent = 'ERROR · ' + e.message; document.title = 'Lector de Playdoit · ERROR';
   }
-})();
+}
+window.addEventListener('hashchange', () => { if (MEMO && MEMO.clave === claveLectura()) pintar(); else location.reload(); });
+principal();
 </script>
 </body>
 </html>
