@@ -11,6 +11,8 @@
   p.nota { font-size: 13px; color: #555; margin: 0 0 10px; max-width: 760px; }
   #estado { font-weight: 600; margin: 10px 0; }
   #botones button { margin: 0 6px 6px 0; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  #botones a.guardar-github { display: inline-block; margin: 0 6px 6px 0; padding: 6px 10px; font-size: 13px; color: #1d1d1f;
+    background: #e8f0fe; border: 1px solid #8ab4f8; border-radius: 4px; text-decoration: none; }
   pre#resultado { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #f5f5f7; padding: 10px; border-radius: 6px; }
 </style>
 </head>
@@ -19,8 +21,9 @@
 <p class="nota">Lee los momios públicos de Playdoit (NBA y NFL) para el analista de Neo, en el navegador que abre esta página.
 No inicia sesión, no apuesta y no envía datos a ningún lado. Dirección: <code>#f=AAAA-MM-DD&amp;p=…&amp;q=…&amp;k=…</code>
 (la arma la sesión del analista). Cada parte trae su comprobación (crc) para saber si el texto llegó completo.
-Con <code>&amp;g=dueño/repo</code> aparecen los botones «Guardar en GitHub — pieza i de N»: cada uno abre en la rama «lecturas» de
-ese repo un archivo nuevo ya lleno con un pedazo de la lectura comprimida; solo hay que dar «Commit changes» en cada uno.</p>
+Con <code>&amp;g=dueño/repo</code> aparecen los enlaces «Guardar en GitHub — pieza i de N»: cada uno abre, en esta misma pestaña,
+un archivo nuevo ya lleno en la rama «lecturas» de ese repo; solo hay que dar «Commit changes». Si hay más de una pieza, regresa a
+esta página (atrás o con el mismo enlace): durante 20 minutos muestra la MISMA lectura, con la pieza que sigue.</p>
 <div id="estado">Leyendo…</div>
 <div id="botones"></div>
 <pre id="resultado"></pre>
@@ -33,8 +36,13 @@ ese repo un archivo nuevo ya lleno con un pedazo de la lectura comprimida; solo 
 // (Ctrl+V) y GitHub rechaza direcciones de más de ~8 KB, así que la lectura completa se comprime (deflate + base64url) y se parte en
 // piezas de 6,000 caracteres; cada botón abre /new/lecturas con el archivo AAAA-MM-DD_HHMM_z<i>de<N>.txt YA LLENO (parámetro
 // value) y solo falta «Commit changes». Cada pieza trae «LECTOR-Z i/N total=<crc del texto completo> crc=<crc de la pieza>».
+// 13-dic-2026, 13:40 (prueba de Duet): su navegador no puede regresar a esta pestaña cuando un botón abre otra. Ahora cada pieza es un
+// enlace en la MISMA pestaña, las piezas son de 7,000 caracteres (una lectura normal cabe en una) y la lectura se guarda en el
+// navegador (localStorage, 20 min): al regresar se ve la misma lectura con las piezas ya abiertas marcadas, no una lectura nueva
+// (otra lectura tendría otro total y sus piezas no cuadrarían con las ya guardadas). «Leer de nuevo» la descarta.
 const VERSION = 'lector-2';
-const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 15000, PIEZA = 6000;
+const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 15000, PIEZA = 7000;
+const REUSO_MIN = 20, PREF = 'lector-playdoit:';
 const H = 'https://sb2frontend-altenar2.biahosted.com/api/widget/';
 const Q = 'culture=es-ES&timezoneOffset=360&integration=playdoit2&deviceType=1&numFormat=en-GB&countryCode=MX';
 
@@ -117,7 +125,20 @@ async function leer(F, PED) {
   return out;
 }
 
-let MEMO = null;   // {clave, txt, partes, resumen}: la lectura ya hecha (cambiar solo «parte» no vuelve a leer)
+let MEMO = null;   // {clave, guardado, hhmm, txt, partes, resumen, piezas, abiertas}: la lectura ya hecha
+function guardarMemo() {   // en el navegador, para que al regresar se vea la MISMA lectura (si el navegador no deja, no pasa nada)
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i);
+      if (k && k.startsWith(PREF) && k !== PREF + MEMO.clave) {
+        let v = null; try { v = JSON.parse(localStorage.getItem(k)); } catch (e) {}
+        if (!v || Date.now() - v.guardado > 864e5) localStorage.removeItem(k); } }
+    localStorage.setItem(PREF + MEMO.clave, JSON.stringify(MEMO));
+  } catch (e) {}
+}
+function memoGuardado(clave) {
+  try { const v = JSON.parse(localStorage.getItem(PREF + clave) || 'null');
+    return v && v.piezas && Date.now() - v.guardado < REUSO_MIN * 60e3 ? v : null; } catch (e) { return null; }
+}
 function pintar() {
   const h = new URLSearchParams(location.hash.slice(1)), res = document.getElementById('resultado');
   const bot = document.getElementById('botones'); bot.innerHTML = '';
@@ -134,14 +155,18 @@ function pintar() {
     MEMO.piezas.forEach((p, i) => {
       const url = `https://github.com/${g}/new/lecturas?filename=${encodeURIComponent(p.nombre)}` +
         `&value=${encodeURIComponent(p.contenido)}`;
-      const b = document.createElement('button'); b.className = 'guardar-github';
-      b.textContent = `Guardar en GitHub — pieza ${i + 1} de ${MEMO.piezas.length}`;
-      b.onclick = () => { window.open(url, '_blank');
-        b.textContent = `Pieza ${i + 1} de ${MEMO.piezas.length} abierta en GitHub (${p.nombre}): da «Commit changes»`; };
-      bot.appendChild(b);
+      const a = document.createElement('a'); a.className = 'guardar-github'; a.href = url;   // misma pestaña (Duet no cambia de pestaña)
+      const ya = (MEMO.abiertas || []).includes(i);
+      a.textContent = `Guardar en GitHub — pieza ${i + 1} de ${MEMO.piezas.length}` +
+        (ya ? ' ✓ ya abierta (si ya le diste «Commit changes», sigue con la que falta)' : '');
+      a.onclick = () => { MEMO.abiertas = [...new Set([...(MEMO.abiertas || []), i])]; guardarMemo(); };
+      bot.appendChild(a);
     });
   }
   boton('Copiar todo', MEMO.partes.join('\n'));
+  const nueva = document.createElement('button'); nueva.textContent = 'Leer de nuevo';
+  nueva.onclick = () => { try { localStorage.removeItem(PREF + MEMO.clave); } catch (e) {} location.reload(); };
+  bot.appendChild(nueva);
   if (MEMO.partes.length > 1) MEMO.partes.forEach((p, i) => boton(`Copiar parte ${i + 1}/${MEMO.partes.length}`, p));
 }
 function claveLectura() { const h = new URLSearchParams(location.hash.slice(1));
@@ -152,6 +177,13 @@ async function principal() {
   try {
     const h = new URLSearchParams(location.hash.slice(1));
     const F = h.get('f') || hoyCdmx();
+    const previo = memoGuardado(claveLectura());
+    if (previo) {                     // se regresó a la página: la misma lectura, no una nueva
+      MEMO = previo;
+      const t = `${MEMO.resumen} · lectura guardada de las ${MEMO.hhmm.slice(0, 2)}:${MEMO.hhmm.slice(2)}`;
+      est.textContent = t; document.title = 'Lector de Playdoit · ' + t;
+      pintar(); return;
+    }
     const pTxt = h.get('p') ? await inflar(h.get('p')) : '', qTxt = h.get('q') ? await inflar(h.get('q')) : '';
     if (h.get('k') && crc32(pTxt + '|' + qTxt) !== h.get('k').toLowerCase())
       throw new Error('la dirección llegó incompleta o con errores (no coincide k): pide la dirección otra vez y cópiala completa');
@@ -172,7 +204,9 @@ async function principal() {
     for (let i = 0; i < np; i++) { const trozo = z.slice(i * PIEZA, (i + 1) * PIEZA);
       piezas.push({nombre: `${F}_${hhmm}_z${i + 1}de${np}.txt`,
                    contenido: `LECTOR-Z ${i + 1}/${np} total=${totalTodo} crc=${crc32(trozo)}\n${trozo}`}); }
-    MEMO = {clave: claveLectura(), txt, partes, resumen: resumen + ` · GitHub: ${np} pieza${np > 1 ? 's' : ''}`, piezas};
+    MEMO = {clave: claveLectura(), guardado: Date.now(), hhmm, txt, partes, abiertas: [],
+            resumen: resumen + ` · GitHub: ${np} pieza${np > 1 ? 's' : ''}`, piezas};
+    guardarMemo();
     est.textContent = MEMO.resumen; document.title = 'Lector de Playdoit · ' + MEMO.resumen;
     pintar();
   } catch (e) {
