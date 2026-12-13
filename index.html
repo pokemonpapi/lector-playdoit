@@ -40,7 +40,18 @@ esta página (atrás o con el mismo enlace): durante 20 minutos muestra la MISMA
 // enlace en la MISMA pestaña, las piezas son de 7,000 caracteres (una lectura normal cabe en una) y la lectura se guarda en el
 // navegador (localStorage, 20 min): al regresar se ve la misma lectura con las piezas ya abiertas marcadas, no una lectura nueva
 // (otra lectura tendría otro total y sus piezas no cuadrarían con las ya guardadas). «Leer de nuevo» la descarta.
-const VERSION = 'lector-2';
+// lector-3 (13-dic-2026): con &x=… (datos comprimidos) también lee NHL, football, UFC y MLB con el MISMO JS de cada motor
+// (PLANTILLAS, copiado de los motores por construir_lector.py). La dirección solo trae datos (campeonatos, mercados); la página
+// los pone en la plantilla con JSON.stringify, así que la dirección nunca puede meter código. Van en «extra» de la lectura.
+/* PLANTILLAS-INICIO */
+const PLANTILLAS = {
+  "futbol": "await (async () => {\nconst F = '__FECHA__', CH = __CHAMPS__, RX = __RX__, RXJ = __RXJ__, SID = __SID__, MT = __MT__;\nconst H = '__H__', Q = '__Q__';\nconst dia = s => new Date(Date.parse(s) - 6 * 3600e3).toISOString().slice(0, 10);\nconst res = RX.map(r => new RegExp(r, 'i')), resj = RXJ.map(r => new RegExp(r, 'i')), mts = new Set(MT);\nconst out = {fecha: F, leido: new Date().toISOString(), ev: [], m: [], n: [], o: [], errores: [], formato: 2}; const mi = {}, ni = {};\nconst idx = (arr, map, s) => (s in map) ? map[s] : (map[s] = arr.push(s) - 1);\nfor (const [comp, ch] of CH) {\n  let r; try { r = await fetch(`${H}GetEvents?${Q}&eventCount=0&sportId=${SID}&champIds=${ch}`).then(x => x.json()); } catch (e) { out.errores.push(comp + ': ' + e); continue; }\n  const nm = Object.fromEntries((r.competitors || []).map(c => [c.id, c.name]));\n  for (const e of (r.events || [])) {\n    if (dia(e.startDate) !== F) continue;\n    const c0 = e.competitorIds[0], c1 = e.competitorIds[1];\n    const ei = out.ev.push([comp, e.id, nm[c0] || '', nm[c1] || '', e.startDate, e.name]) - 1;\n    let d; try { d = await fetch(`${H}GetEventDetails?${Q}&eventId=${e.id}`).then(x => x.json()); } catch (err) { out.errores.push(e.name + ': ' + err); continue; }\n    const om = new Map((d.odds || []).map(o => [o.id, o])); const visto = new Set();\n    const fila = (k, o, jn) => { if (visto.has(o.id)) return; visto.add(o.id);\n      if (!(o.price > 1.01) || (o.price > (jn !== '' ? 4.5 : 8) && !(jn === '' && [1, 2, 3].includes(o.typeId))) || [2090, 2091, 2102, 940].includes(o.typeId)) return;\n      const lado = o.competitorId === c0 ? '0' : (o.competitorId === c1 ? '1' : '');\n      out.o.push([ei, k, o.typeId ?? '', String(o.sv ?? '').replace(/[,;]/g, '|'), o.price, lado, idx(out.n, ni, o.name || ''), jn].join(',')); };\n    for (const m of (d.markets || [])) {\n      if (!mts.has(m.typeId) && !res.some(re => re.test(m.name))) continue;\n      const k = idx(out.m, mi, m.typeId + '|' + m.name);\n      for (const i of (m.desktopOddIds || []).flat()) { const o = om.get(i); if (o) fila(k, o, ''); }\n    }\n    for (const c of (d.childMarkets || [])) {\n      if (!mts.has(c.typeId) && !resj.some(re => re.test(c.name))) continue;\n      const gen = String(c.name || '').replace(c.childName || '@@', '').replace(/\\s*\\([A-Z]{2,4}\\)\\s*/g, ' ').replace(/[-()]\\s*$/g, '').trim();\n      const k = idx(out.m, mi, c.typeId + '|' + gen), jn = idx(out.n, ni, c.childName || c.shortName || '');\n      for (const i of (c.desktopOddIds || []).flat()) { const o = om.get(i); if (o) fila(k, o, jn); }\n    }\n  }\n}\nout.o = out.o.join(';');\nconst txt = JSON.stringify(out), URLR = '__RECEPTOR__';\nif (URLR) { try { const r = await fetch(URLR, {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: txt});\n  if (r.ok) return 'GUARDADO ' + (await r.text()); out.errores.push('receptor ' + r.status); } catch (e) { out.errores.push('receptor: ' + e); }\n  window.__lec = JSON.stringify(out);\n  return 'NO GUARDADO · ' + window.__lec.length + ' caracteres en window.__lec · partidos ' + out.ev.length + ' · errores: ' + JSON.stringify(out.errores); }\nreturn txt;\n})()",
+  "mlb": "await (async () => {\nconst F = '__FECHA__', SID = __SID__, RXC = new RegExp(__RXC__, 'i'), TODO = __TODO__;\nconst H = '__H__', Q = '__Q__';\nconst dia = s => new Date(Date.parse(s) - 6 * 3600e3).toISOString().slice(0, 10);\nconst out = {fecha: F, leido: new Date().toISOString(), ev: [], m: [], n: [], o: [], champs: {}, errores: [], formato: 2, deporte: 'mlb'};\nconst mi = {}, ni = {}; const idx = (arr, map, s) => (s in map) ? map[s] : (map[s] = arr.push(s) - 1);\nconst pedir = async url => { try { return await fetch(url).then(x => x.json()); } catch (e) { out.errores.push(String(e)); return {}; } };\nconst r = await pedir(`${H}GetEvents?${Q}&eventCount=0&sportId=${SID}`);\nfor (const c of (r.champs || r.championships || [])) out.champs[c.id] = c.name;\nconst nm = Object.fromEntries((r.competitors || []).map(c => [c.id, c.name]));\nfor (const e of (r.events || [])) {\n  const comp = out.champs[e.champId] || '';\n  if (dia(e.startDate) !== F || !(TODO || RXC.test(comp))) continue;\n  const c0 = e.competitorIds[0], c1 = e.competitorIds[1];\n  const ei = out.ev.push([comp, e.id, nm[c0] || '', nm[c1] || '', e.startDate, e.name, e.champId]) - 1;\n  const d = await pedir(`${H}GetEventDetails?${Q}&eventId=${e.id}`);\n  const om = new Map((d.odds || []).map(o => [o.id, o]));\n  const fila = (m, jugador) => { const k = idx(out.m, mi, m.typeId + '|' + m.name);\n    for (const i of (m.desktopOddIds || []).flat()) { const o = om.get(i); if (!o || !(o.price > 1.001) || o.price > 151) continue;\n      const lado = o.competitorId === c0 ? '0' : (o.competitorId === c1 ? '1' : '');\n      out.o.push([ei, k, o.typeId ?? '', String(o.sv ?? '').replace(/[,;]/g, '|'), o.price, lado, idx(out.n, ni, o.name || ''), jugador === '' ? '' : idx(out.n, ni, jugador)].join(',')); } };\n  for (const m of (d.markets || [])) fila(m, '');\n  for (const c of (d.childMarkets || [])) fila(c, c.childName || '');\n}\nout.o = out.o.join(';');\nconst txt = JSON.stringify(out), URLR = '__RECEPTOR__';\nif (URLR) { try { const rr = await fetch(URLR, {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: txt});\n  if (rr.ok) return 'GUARDADO ' + (await rr.text()); out.errores.push('receptor ' + rr.status); } catch (e) { out.errores.push('receptor: ' + e); }\n  window.__lec = txt; return 'NO GUARDADO · ' + txt.length + ' caracteres · juegos ' + out.ev.length + ' · errores: ' + JSON.stringify(out.errores); }\nreturn txt;\n})()",
+  "nhl": "await (async () => {\nconst F = '__FECHA__', SID = __SID__, CH = __CH__, ET = __ET__, JT = __JT__;\nconst H = '__H__', Q = '__Q__';\nconst dia = s => new Date(Date.parse(s) - 6 * 3600e3).toISOString().slice(0, 10);\nconst out = {fecha: F, leido: new Date().toISOString(), ev: [], n: [], o: [], errores: [], deporte: 'nhl', formato: 1}; const ni = {};\nconst nid = s => (s in ni) ? ni[s] : (ni[s] = out.n.push(s) - 1);\nconst pedir = async url => { try { return await fetch(url).then(x => x.json()); } catch (e) { out.errores.push(String(e)); return {}; } };\nconst r = await pedir(`${H}GetEvents?${Q}&eventCount=0&sportId=${SID}&champIds=${CH}`);\nfor (const e of (r.events || [])) {\n  if (dia(e.startDate) !== F) continue;\n  const d = await pedir(`${H}GetEventDetails?${Q}&eventId=${e.id}`);\n  const ab = Object.fromEntries((d.competitors || []).map(c => [c.id, c.abbreviation]));\n  const ei = out.ev.push([e.id, e.name, e.startDate, ab[e.competitorIds[0]] || '', ab[e.competitorIds[1]] || '']) - 1;\n  const om = new Map((d.odds || []).map(o => [o.id, o]));\n  for (const m of (d.markets || [])) { if (!ET.includes(m.typeId)) continue;\n    for (const i of (m.desktopOddIds || []).flat()) { const o = om.get(i); if (!o || !(o.price > 1.001)) continue;\n      const lado = o.competitorId === e.competitorIds[0] ? 'v' : (o.competitorId === e.competitorIds[1] ? 'l' : '');\n      out.o.push(['T', ei, m.typeId, nid(m.name), nid(o.name || ''), String(o.sv ?? '').replace(/[,;]/g, '|'), o.price, lado].join(',')); } }\n  for (const c of (d.childMarkets || [])) { if (!JT.includes(c.typeId)) continue;\n    const eq = ((c.shortName || '').match(/\\((\\w+)\\)/) || [])[1] || '';\n    for (const i of (c.desktopOddIds || []).flat()) { const o = om.get(i); if (!o || !(o.price > 1.001)) continue;\n      out.o.push(['J', ei, c.typeId, nid(c.childName || ''), nid(o.name || ''), String(o.sv ?? '').split('|')[0].replace(/[,;]/g, ''), o.price, eq].join(',')); } }\n}\nout.o = out.o.join(';');\nconst txt = JSON.stringify(out), URLR = '__RECEPTOR__';\nif (URLR) { try { const rr = await fetch(URLR, {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: txt});\n  if (rr.ok) return 'GUARDADO ' + (await rr.text()); out.errores.push('receptor ' + rr.status); } catch (e) { out.errores.push('receptor: ' + e); }\n  window.__lec = txt; return 'NO GUARDADO · ' + txt.length + ' caracteres en window.__lec · errores: ' + JSON.stringify(out.errores); }\nreturn txt;\n})()",
+  "ufc": "await (async () => {\nconst F = '__FECHA__', CH = __CHAMPS__, SID = __SID__, RXC = new RegExp(__RXC__, 'i');\nconst H = '__H__', Q = '__Q__';\nconst dia = s => new Date(Date.parse(s) - 6 * 3600e3).toISOString().slice(0, 10);\nconst out = {fecha: F, leido: new Date().toISOString(), ev: [], m: [], n: [], o: [], errores: [], formato: 2, deporte: 'ufc'}; const mi = {}, ni = {};\nconst idx = (arr, map, s) => (s in map) ? map[s] : (map[s] = arr.push(s) - 1);\nconst eventos = new Map(); const champs = {};\nconst pedir = async url => { try { return await fetch(url).then(x => x.json()); } catch (e) { out.errores.push(url.split('?')[0].split('/').pop() + ': ' + e); return {}; } };\nconst juntar = r => { for (const c of (r.champs || r.championships || [])) champs[c.id] = c.name;\n  const nm = Object.fromEntries((r.competitors || []).map(c => [c.id, c.name]));\n  for (const e of (r.events || [])) if (dia(e.startDate) === F) eventos.set(e.id, [e, nm]); };\njuntar(await pedir(`${H}GetEvents?${Q}&eventCount=0&sportId=${SID}`));\nif (CH.length) juntar(await pedir(`${H}GetEvents?${Q}&eventCount=0&sportId=${SID}&champIds=${CH.join(',')}`));\nfor (const [id, [e, nm]] of eventos) {\n  const comp = champs[e.champId] || String(e.champId || '');\n  if (!RXC.test(comp) && !CH.includes(e.champId)) continue;\n  const c0 = e.competitorIds[0], c1 = e.competitorIds[1];\n  const ei = out.ev.push([comp, e.id, nm[c0] || '', nm[c1] || '', e.startDate, e.name, e.champId]) - 1;\n  const d = await pedir(`${H}GetEventDetails?${Q}&eventId=${e.id}`);\n  const om = new Map((d.odds || []).map(o => [o.id, o])); const visto = new Set();\n  for (const m of (d.markets || [])) {\n    const k = idx(out.m, mi, m.typeId + '|' + m.name);\n    for (const i of (m.desktopOddIds || []).flat()) { const o = om.get(i); if (!o || visto.has(o.id)) continue; visto.add(o.id);\n      if (!(o.price > 1.001) || o.price > 151) continue;\n      const lado = o.competitorId === c0 ? '0' : (o.competitorId === c1 ? '1' : '');\n      out.o.push([ei, k, o.typeId ?? '', String(o.sv ?? '').replace(/[,;]/g, '|'), o.price, lado, idx(out.n, ni, o.name || ''), ''].join(',')); }\n  }\n}\nout.o = out.o.join(';');\nconst txt = JSON.stringify(out), URLR = '__RECEPTOR__';\nif (URLR) { try { const r = await fetch(URLR, {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: txt});\n  if (r.ok) return 'GUARDADO ' + (await r.text()); out.errores.push('receptor ' + r.status); } catch (e) { out.errores.push('receptor: ' + e); }\n  window.__lec = txt;\n  return 'NO GUARDADO · ' + txt.length + ' caracteres en window.__lec · peleas ' + out.ev.length + ' · errores: ' + JSON.stringify(out.errores); }\nreturn txt;\n})()"
+};
+/* PLANTILLAS-FIN */
+const VERSION = 'lector-3';
 const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 15000, PIEZA = 7000;
 const REUSO_MIN = 20, PREF = 'lector-playdoit:';
 const H = 'https://sb2frontend-altenar2.biahosted.com/api/widget/';
@@ -125,6 +136,25 @@ async function leer(F, PED) {
   return out;
 }
 
+function armarLector(clave, F, val) {
+  let js = PLANTILLAS[clave];
+  if (!js) throw new Error(`no conozco el lector «${clave}»`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(F)) throw new Error('fecha inválida');
+  const fijos = {FECHA: F, H, Q, RECEPTOR: ''};            // en la plantilla van entre comillas
+  for (const [k, v] of Object.entries(fijos)) js = js.split(`__${k}__`).join(v);
+  for (const [k, v] of Object.entries(val || {})) {
+    if (!/^[A-Z]+$/.test(k) || k in fijos) continue;
+    js = js.split(`__${k}__`).join(JSON.stringify(v));     // solo datos: JSON.stringify nunca deja salir código
+  }
+  const falta = js.match(/__[A-Z]+__/);
+  if (falta) throw new Error(`al lector «${clave}» le falta ${falta[0]}`);
+  return js;
+}
+async function correrLector(clave, F, val) {
+  const js = armarLector(clave, F, val);
+  const txt = await (new Function('return ' + js.replace(/^\s*await\s+/, '')))();
+  return JSON.parse(txt);
+}
 let MEMO = null;   // {clave, guardado, hhmm, txt, partes, resumen, piezas, abiertas}: la lectura ya hecha
 function guardarMemo() {   // en el navegador, para que al regresar se vea la MISMA lectura (si el navegador no deja, no pasa nada)
   try {
@@ -170,7 +200,7 @@ function pintar() {
   if (MEMO.partes.length > 1) MEMO.partes.forEach((p, i) => boton(`Copiar parte ${i + 1}/${MEMO.partes.length}`, p));
 }
 function claveLectura() { const h = new URLSearchParams(location.hash.slice(1));
-  return ['f', 'p', 'q', 'k'].map(x => h.get(x) || '').join('&'); }   // g y parte no vuelven a leer
+  return ['f', 'p', 'q', 'x', 'k'].map(x => h.get(x) || '').join('&'); }   // g y parte no vuelven a leer
 
 async function principal() {
   const est = document.getElementById('estado');
@@ -185,17 +215,26 @@ async function principal() {
       pintar(); return;
     }
     const pTxt = h.get('p') ? await inflar(h.get('p')) : '', qTxt = h.get('q') ? await inflar(h.get('q')) : '';
-    if (h.get('k') && crc32(pTxt + '|' + qTxt) !== h.get('k').toLowerCase())
+    const xTxt = h.get('x') ? await inflar(h.get('x')) : '';
+    if (h.get('k') && crc32(pTxt + '|' + qTxt + (xTxt ? '|' + xTxt : '')) !== h.get('k').toLowerCase())
       throw new Error('la dirección llegó incompleta o con errores (no coincide k): pide la dirección otra vez y cópiala completa');
     const PED = {NBA: pTxt ? JSON.parse(pTxt) : {}, NFL: qTxt ? JSON.parse(qTxt) : {}};
     const out = await leer(F, PED);
+    const X = xTxt ? JSON.parse(xTxt) : {}, extra = {}, nExtra = {};
+    for (const [clave, val] of Object.entries(X)) {
+      est.textContent = `Leyendo… ${clave}`;
+      try { extra[clave] = await correrLector(clave, F, val); nExtra[clave] = (extra[clave].ev || []).length; }
+      catch (e) { out.errores.push(`${clave}: ${e.message || e}`); }
+    }
+    if (Object.keys(X).length) out.extra = extra;
     const txt = JSON.stringify(out), total = crc32(txt);
     const n = Math.max(1, Math.ceil(txt.length / PARTE)), partes = [];
     for (let i = 0; i < n; i++) { const t = txt.slice(i * PARTE, (i + 1) * PARTE);
       partes.push(`=== PARTE ${i + 1}/${n} crc=${crc32(t)} total=${total} ===\n` + t); }
     const nev = out.ev.reduce((a, e) => (a[e[0]] = (a[e[0]] || 0) + 1, a), {});
     const nmo = out.o ? out.o.split(';').length : 0;
-    const resumen = `LISTO · ${F} · partidos ${JSON.stringify(nev)} · momios ${nmo} · ${txt.length} caracteres · ` +
+    const resumen = `LISTO · ${F} · partidos ${JSON.stringify(nev)}` + (Object.keys(nExtra).length ? ` · otros ${JSON.stringify(nExtra)}` : '') +
+      ` · momios ${nmo} · ${txt.length} caracteres · ` +
       `${n} parte${n > 1 ? 's' : ''} · total=${total}` + (h.get('k') ? ' · dirección verificada' : '') +
       (out.errores.length ? ` · errores ${out.errores.length}` : '');
     const hhmm = new Date(Date.parse(out.leido) - 6 * 3600e3).toISOString().slice(11, 16).replace(':', '');
