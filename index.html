@@ -18,7 +18,9 @@
 <h1>Lector de Playdoit (solo lectura)</h1>
 <p class="nota">Lee los momios públicos de Playdoit (NBA y NFL) para el analista de Neo, en el navegador que abre esta página.
 No inicia sesión, no apuesta y no envía datos a ningún lado. Dirección: <code>#f=AAAA-MM-DD&amp;p=…&amp;q=…&amp;k=…</code>
-(la arma la sesión del analista). Cada parte trae su comprobación (crc) para saber si el texto llegó completo.</p>
+(la arma la sesión del analista). Cada parte trae su comprobación (crc) para saber si el texto llegó completo.
+Con <code>&amp;g=dueño/repo</code> aparece «Guardar en GitHub»: copia la lectura y abre el archivo nuevo en la rama «lecturas» de ese repo
+(hay que pegar y dar «Commit changes»).</p>
 <div id="estado">Leyendo…</div>
 <div id="botones"></div>
 <pre id="resultado"></pre>
@@ -27,6 +29,8 @@ No inicia sesión, no apuesta y no envía datos a ningún lado. Dirección: <cod
 // página: Duet no puede ejecutar JavaScript, pero sí abrir y leer esta página (13-dic-2026).
 // lector-2 (13-dic-2026): comprobación crc32 por parte y del total, verificación de la dirección (k), lista NFL opcional (q),
 // partes de 15,000 caracteres, botones para copiar y vista de una sola parte (#...&parte=N).
+// 13-dic-2026 (plan B de Neo): con &g=dueño/repo, botón «Guardar en GitHub» que copia todo y abre el archivo nuevo
+// AAAA-MM-DD_HHMM.txt en la rama «lecturas» (Duet pega con su portapapeles y da «Commit changes»; la sesión lo lee de ahí).
 const VERSION = 'lector-2';
 const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 15000;
 const H = 'https://sb2frontend-altenar2.biahosted.com/api/widget/';
@@ -117,11 +121,24 @@ function pintar() {
     b.onclick = async () => { try { await navigator.clipboard.writeText(contenido); b.textContent = txt + ' ✓ copiado'; }
       catch (e) { b.textContent = txt + ' (no se pudo copiar: selecciona el texto)'; } };
     bot.appendChild(b); };
+  const g = (h.get('g') || '').trim();
+  if (/^[\w.-]+\/[\w.-]+$/.test(g)) {
+    const url = `https://github.com/${g}/new/lecturas?filename=${encodeURIComponent(MEMO.archivo)}` +
+      `&message=${encodeURIComponent('Lectura ' + MEMO.archivo.replace('.txt', ''))}`;
+    const b = document.createElement('button'); b.id = 'guardar-github'; b.textContent = 'Guardar en GitHub (copia y abre)';
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(MEMO.partes.join('\n')); }
+      catch (e) { b.textContent = 'No se pudo copiar: usa «Copiar todo»'; return; }
+      window.open(url, '_blank');
+      b.textContent = `Copiado ✓ — en GitHub pega todo en ${MEMO.archivo} y da «Commit changes» (rama lecturas)`;
+    };
+    bot.appendChild(b);
+  }
   boton('Copiar todo', MEMO.partes.join('\n'));
   if (MEMO.partes.length > 1) MEMO.partes.forEach((p, i) => boton(`Copiar parte ${i + 1}/${MEMO.partes.length}`, p));
 }
 function claveLectura() { const h = new URLSearchParams(location.hash.slice(1));
-  return ['f', 'p', 'q', 'k'].map(x => h.get(x) || '').join('&'); }
+  return ['f', 'p', 'q', 'k'].map(x => h.get(x) || '').join('&'); }   // g y parte no vuelven a leer
 
 async function principal() {
   const est = document.getElementById('estado');
@@ -142,7 +159,8 @@ async function principal() {
     const resumen = `LISTO · ${F} · partidos ${JSON.stringify(nev)} · momios ${nmo} · ${txt.length} caracteres · ` +
       `${n} parte${n > 1 ? 's' : ''} · total=${total}` + (h.get('k') ? ' · dirección verificada' : '') +
       (out.errores.length ? ` · errores ${out.errores.length}` : '');
-    MEMO = {clave: claveLectura(), txt, partes, resumen};
+    const hhmm = new Date(Date.parse(out.leido) - 6 * 3600e3).toISOString().slice(11, 16).replace(':', '');
+    MEMO = {clave: claveLectura(), txt, partes, resumen, archivo: `${F}_${hhmm}.txt`};
     est.textContent = resumen; document.title = 'Lector de Playdoit · ' + resumen;
     pintar();
   } catch (e) {
