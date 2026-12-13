@@ -19,8 +19,8 @@
 <p class="nota">Lee los momios públicos de Playdoit (NBA y NFL) para el analista de Neo, en el navegador que abre esta página.
 No inicia sesión, no apuesta y no envía datos a ningún lado. Dirección: <code>#f=AAAA-MM-DD&amp;p=…&amp;q=…&amp;k=…</code>
 (la arma la sesión del analista). Cada parte trae su comprobación (crc) para saber si el texto llegó completo.
-Con <code>&amp;g=dueño/repo</code> aparece «Guardar en GitHub»: copia la lectura y abre el archivo nuevo en la rama «lecturas» de ese repo
-(hay que pegar y dar «Commit changes»).</p>
+Con <code>&amp;g=dueño/repo</code> aparecen los botones «Guardar en GitHub — pieza i de N»: cada uno abre en la rama «lecturas» de
+ese repo un archivo nuevo ya lleno con un pedazo de la lectura comprimida; solo hay que dar «Commit changes» en cada uno.</p>
 <div id="estado">Leyendo…</div>
 <div id="botones"></div>
 <pre id="resultado"></pre>
@@ -29,10 +29,12 @@ Con <code>&amp;g=dueño/repo</code> aparece «Guardar en GitHub»: copia la lect
 // página: Duet no puede ejecutar JavaScript, pero sí abrir y leer esta página (13-dic-2026).
 // lector-2 (13-dic-2026): comprobación crc32 por parte y del total, verificación de la dirección (k), lista NFL opcional (q),
 // partes de 15,000 caracteres, botones para copiar y vista de una sola parte (#...&parte=N).
-// 13-dic-2026 (plan B de Neo): con &g=dueño/repo, botón «Guardar en GitHub» que copia todo y abre el archivo nuevo
-// AAAA-MM-DD_HHMM.txt en la rama «lecturas» (Duet pega con su portapapeles y da «Commit changes»; la sesión lo lee de ahí).
+// 13-dic-2026 (plan B de Neo): con &g=dueño/repo, botones «Guardar en GitHub — pieza i de N». El navegador de Duet no deja pegar
+// (Ctrl+V) y GitHub rechaza direcciones de más de ~8 KB, así que la lectura completa se comprime (deflate + base64url) y se parte en
+// piezas de 6,000 caracteres; cada botón abre /new/lecturas con el archivo AAAA-MM-DD_HHMM_z<i>de<N>.txt YA LLENO (parámetro
+// value) y solo falta «Commit changes». Cada pieza trae «LECTOR-Z i/N total=<crc del texto completo> crc=<crc de la pieza>».
 const VERSION = 'lector-2';
-const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 15000;
+const NBA_CHAMP = 2980, NFL_CHAMP = 3281, MIN = 1.10, MAX = 4.0, PARTE = 15000, PIEZA = 6000;
 const H = 'https://sb2frontend-altenar2.biahosted.com/api/widget/';
 const Q = 'culture=es-ES&timezoneOffset=360&integration=playdoit2&deviceType=1&numFormat=en-GB&countryCode=MX';
 
@@ -50,6 +52,12 @@ function bytesDeB64url(s) {
 async function inflar(s) {
   const st = new Blob([bytesDeB64url(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return await new Response(st).text();
+}
+async function comprimirB64(texto) {
+  const st = new Blob([new TextEncoder().encode(texto)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const buf = new Uint8Array(await new Response(st).arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 function hoyCdmx() { return new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10); }
 const nz = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, '')
@@ -123,16 +131,15 @@ function pintar() {
     bot.appendChild(b); };
   const g = (h.get('g') || '').trim();
   if (/^[\w.-]+\/[\w.-]+$/.test(g)) {
-    const url = `https://github.com/${g}/new/lecturas?filename=${encodeURIComponent(MEMO.archivo)}` +
-      `&message=${encodeURIComponent('Lectura ' + MEMO.archivo.replace('.txt', ''))}`;
-    const b = document.createElement('button'); b.id = 'guardar-github'; b.textContent = 'Guardar en GitHub (copia y abre)';
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(MEMO.partes.join('\n')); }
-      catch (e) { b.textContent = 'No se pudo copiar: usa «Copiar todo»'; return; }
-      window.open(url, '_blank');
-      b.textContent = `Copiado ✓ — en GitHub pega todo en ${MEMO.archivo} y da «Commit changes» (rama lecturas)`;
-    };
-    bot.appendChild(b);
+    MEMO.piezas.forEach((p, i) => {
+      const url = `https://github.com/${g}/new/lecturas?filename=${encodeURIComponent(p.nombre)}` +
+        `&value=${encodeURIComponent(p.contenido)}`;
+      const b = document.createElement('button'); b.className = 'guardar-github';
+      b.textContent = `Guardar en GitHub — pieza ${i + 1} de ${MEMO.piezas.length}`;
+      b.onclick = () => { window.open(url, '_blank');
+        b.textContent = `Pieza ${i + 1} de ${MEMO.piezas.length} abierta en GitHub (${p.nombre}): da «Commit changes»`; };
+      bot.appendChild(b);
+    });
   }
   boton('Copiar todo', MEMO.partes.join('\n'));
   if (MEMO.partes.length > 1) MEMO.partes.forEach((p, i) => boton(`Copiar parte ${i + 1}/${MEMO.partes.length}`, p));
@@ -160,8 +167,13 @@ async function principal() {
       `${n} parte${n > 1 ? 's' : ''} · total=${total}` + (h.get('k') ? ' · dirección verificada' : '') +
       (out.errores.length ? ` · errores ${out.errores.length}` : '');
     const hhmm = new Date(Date.parse(out.leido) - 6 * 3600e3).toISOString().slice(11, 16).replace(':', '');
-    MEMO = {clave: claveLectura(), txt, partes, resumen, archivo: `${F}_${hhmm}.txt`};
-    est.textContent = resumen; document.title = 'Lector de Playdoit · ' + resumen;
+    const todo = partes.join('\n'), z = await comprimirB64(todo), totalTodo = crc32(todo);
+    const np = Math.max(1, Math.ceil(z.length / PIEZA)), piezas = [];
+    for (let i = 0; i < np; i++) { const trozo = z.slice(i * PIEZA, (i + 1) * PIEZA);
+      piezas.push({nombre: `${F}_${hhmm}_z${i + 1}de${np}.txt`,
+                   contenido: `LECTOR-Z ${i + 1}/${np} total=${totalTodo} crc=${crc32(trozo)}\n${trozo}`}); }
+    MEMO = {clave: claveLectura(), txt, partes, resumen: resumen + ` · GitHub: ${np} pieza${np > 1 ? 's' : ''}`, piezas};
+    est.textContent = MEMO.resumen; document.title = 'Lector de Playdoit · ' + MEMO.resumen;
     pintar();
   } catch (e) {
     est.textContent = 'ERROR · ' + e.message; document.title = 'Lector de Playdoit · ERROR';
